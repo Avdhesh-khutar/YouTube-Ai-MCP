@@ -1,3 +1,5 @@
+import { isValidDateOnly } from "./date-validation";
+
 export interface ChannelEnv {
   OAUTH_KV: KVNamespace;
   OAUTH_ADMIN_PASSWORD?: string;
@@ -154,6 +156,41 @@ export async function handleDashboard(request: Request, env: ChannelEnv): Promis
       return json({ disconnected: true, channelId });
     }
     return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, DELETE" } });
+  }
+
+  if (url.pathname === "/dashboard/api/analytics") {
+    if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET" } });
+    if (!await authorized(request, env)) return json({ error: "Unauthorized. Unlock the dashboard first." }, 401);
+    if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) return json({ error: "Google OAuth client credentials are not configured." }, 503);
+    const startDate = url.searchParams.get("startDate") ?? "";
+    const endDate = url.searchParams.get("endDate") ?? "";
+    const channelId = url.searchParams.get("channelId") ?? await env.OAUTH_KV.get("youtube-default-channel-id") ?? "";
+    if (!isValidDateOnly(startDate) || !isValidDateOnly(endDate)) return json({ error: "Use valid dates in YYYY-MM-DD format." }, 400);
+    if (startDate > endDate) return json({ error: "Start date must be on or before end date." }, 400);
+    if (endDate > new Date().toISOString().slice(0, 10)) return json({ error: "End date cannot be in the future." }, 400);
+    if (!/^UC[A-Za-z0-9_-]{20,}$/.test(channelId)) return json({ error: "Select a connected YouTube channel first." }, 400);
+    const raw = await env.OAUTH_KV.get(CHANNEL_PREFIX + channelId);
+    if (!raw) return json({ error: "This channel is not connected. Reconnect it in the dashboard." }, 401);
+    let channel: StoredYouTubeChannel;
+    try { channel = JSON.parse(raw) as StoredYouTubeChannel; } catch { return json({ error: "Connected channel record is invalid." }, 500); }
+    if (channel.channelId !== channelId || !channel.refreshToken) return json({ error: "Connected channel token is missing." }, 401);
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: env.GOOGLE_OAUTH_CLIENT_ID, client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET, refresh_token: channel.refreshToken, grant_type: "refresh_token" }) });
+    if (!tokenResponse.ok) return json({ error: "Google token refresh failed. Reconnect this channel." }, 401);
+    const tokenData = await tokenResponse.json() as { access_token?: string };
+    if (!tokenData.access_token) return json({ error: "Google did not return an access token." }, 401);
+    const reportUrl = new URL("https://youtubeanalytics.googleapis.com/v2/reports");
+    for (const [key, value] of Object.entries({ ids: "channel==" + channelId, startDate, endDate, metrics: "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost" })) reportUrl.searchParams.set(key, value);
+    const report = await fetch(reportUrl, { headers: { authorization: "Bearer " + tokenData.access_token } });
+    const reportData = await report.json().catch(() => ({})) as { columnHeaders?: Array<{ name?: string }>; rows?: Array<Array<string | number | null>>; error?: { message?: string } };
+    if (!report.ok) return json({ error: reportData.error?.message || "YouTube Analytics API returned HTTP " + report.status }, 502);
+    const headers = reportData.columnHeaders ?? [];
+    const row = reportData.rows?.[0] ?? [];
+    const metrics: Record<string, number> = {};
+    for (const name of ["views", "estimatedMinutesWatched", "averageViewDuration", "subscribersGained", "subscribersLost"]) {
+      const index = headers.findIndex((header) => header.name === name);
+      metrics[name] = index < 0 || row[index] == null ? 0 : Number(row[index]);
+    }
+    return json({ channelId, channelTitle: channel.title, startDate, endDate, metrics, rows: reportData.rows?.length ?? 0 });
   }
 
   if (url.pathname === "/dashboard/api/default") {

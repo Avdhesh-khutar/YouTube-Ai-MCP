@@ -809,7 +809,8 @@ function createServer(env: Env): McpServer {
       const accessToken = await getGoogleAccessToken(env, selectedChannelId);
       if (!accessToken) return { content: [{ type: "text", text: "Selected/default YouTube channel is not connected or its Google token could not be refreshed. Open /dashboard, connect the channel, and set a default upload channel." }], isError: true };
       const report = await fetchAnalyticsReport(accessToken, {
-        ids: "channel==MINE", startDate, endDate,
+        ids: selectedChannelId ? "channel==" + selectedChannelId : "channel==MINE",
+        startDate, endDate,
         metrics: "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost",
       });
       if (!report.ok) return { content: [{ type: "text", text: report.status === 0 ? "Could not reach YouTube Analytics API. Check network/service status and retry later." : `YouTube Analytics API returned HTTP ${report.status}. Confirm YouTube Analytics API is enabled and the authorized Google account owns or manages a channel.` }], isError: true };

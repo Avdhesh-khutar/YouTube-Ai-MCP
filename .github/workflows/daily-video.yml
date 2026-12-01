@@ -37,7 +37,8 @@ jobs:
           python-version: "3.12"
       - name: Install free offline rendering tools
         run: |
-          # GitHub's hosted runner has current apt indexes; skip a full index refresh to keep builds quick.
+          # Refresh package indexes to avoid stale Ubuntu mirror versions returning 404.
+          sudo apt-get update
           sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core
           python -m pip install --upgrade pip
           pip install Pillow

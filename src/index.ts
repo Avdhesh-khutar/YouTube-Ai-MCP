@@ -789,13 +789,14 @@ function createServer(env: Env): McpServer {
   server.registerTool(
     "youtube_channel_analytics",
     {
-      description: "Read the authorized owner's YouTube Analytics summary for a date range. Requires Google OAuth connection first.",
+      description: "Read the authorized owner's YouTube Analytics summary for a date range. Uses the dashboard default channel unless channelId is supplied. Requires Google OAuth connection first.",
       inputSchema: z.object({
         startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Start date YYYY-MM-DD"),
         endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("End date YYYY-MM-DD"),
+        channelId: z.string().regex(/^UC[A-Za-z0-9_-]{20,}$/).optional().describe("Optional connected channel ID; defaults to the dashboard upload channel"),
       }),
     },
-    async ({ startDate, endDate }) => {
+    async ({ startDate, endDate, channelId }) => {
       if (!isValidDateOnly(startDate) || !isValidDateOnly(endDate)) {
         return { content: [{ type: "text", text: "Dates must be real calendar dates in YYYY-MM-DD format." }], isError: true };
       }
@@ -804,8 +805,9 @@ function createServer(env: Env): McpServer {
       if (endDate > todayUtc) {
         return { content: [{ type: "text", text: `endDate cannot be in the future. Use ${todayUtc} or an earlier date.` }], isError: true };
       }
-      const accessToken = await getGoogleAccessToken(env);
-      if (!accessToken) return { content: [{ type: "text", text: "YouTube channel not connected. Open https://youtube-ai-mcp.mkkhutar2.workers.dev/google/connect and complete Google authorization first." }], isError: true };
+      const selectedChannelId = channelId ?? await env.OAUTH_KV.get("youtube-default-channel-id") ?? undefined;
+      const accessToken = await getGoogleAccessToken(env, selectedChannelId);
+      if (!accessToken) return { content: [{ type: "text", text: "Selected/default YouTube channel is not connected or its Google token could not be refreshed. Open /dashboard, connect the channel, and set a default upload channel." }], isError: true };
       const report = await fetchAnalyticsReport(accessToken, {
         ids: "channel==MINE", startDate, endDate,
         metrics: "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost",

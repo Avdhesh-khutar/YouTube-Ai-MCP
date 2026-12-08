@@ -127,7 +127,7 @@ jobs:
           title=$(jq -r .title dist/metadata.json)
           description=$(jq -r .description dist/metadata.json)
           tags=$(jq -r '.tags | join(",")' dist/metadata.json)
-          curl --fail-with-body --silent --show-error \
+          http_status=$(curl --silent --show-error \
             -X POST "https://youtube-ai-mcp.mkkhutar2.workers.dev/automation/upload" \
             -H "Authorization: Bearer $UPLOAD_TOKEN" \
             -F "video=@dist/daily-youtube-video.mp4;type=video/mp4" \
@@ -135,7 +135,12 @@ jobs:
             -F "title=$title" \
             -F "description=$description" \
             -F "tags=$tags" \
-            -o upload-result.json
+            -o upload-result.json -w "%{http_code}")
+          if [ "$http_status" -lt 200 ] || [ "$http_status" -ge 300 ]; then
+            echo "Upload endpoint returned HTTP $http_status:"
+            cat upload-result.json
+            exit 1
+          fi
           python - <<'PY'
           import json
           from pathlib import Path

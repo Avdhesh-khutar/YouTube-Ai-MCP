@@ -246,6 +246,43 @@ export async function handleDashboard(request: Request, env: ChannelEnv): Promis
     return json({channelId,channelTitle:channel.title,startDate,endDate,mode:reportMode,headers:(reportData.columnHeaders??[]).map(h=>h.name??""),rows:reportData.rows??[]});
   }
 
+  if (url.pathname === "/dashboard/api/playlists") {
+    if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET" } });
+    if (!await authorized(request, env)) return json({ error: "Unauthorized. Unlock the dashboard first." }, 401);
+    if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) return json({ error: "Google OAuth credentials are not configured." }, 503);
+    const channelId = url.searchParams.get("channelId") ?? await env.OAUTH_KV.get("youtube-default-channel-id") ?? "";
+    if (!/^UC[A-Za-z0-9_-]{20,}$/.test(channelId)) return json({ error: "Select a connected YouTube channel." }, 400);
+    const raw = await env.OAUTH_KV.get(CHANNEL_PREFIX + channelId);
+    if (!raw) return json({ error: "This channel is not connected." }, 401);
+    let channel: StoredYouTubeChannel; try { channel = JSON.parse(raw) as StoredYouTubeChannel; } catch { return json({ error: "Invalid channel record." }, 500); }
+    const refresh = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: env.GOOGLE_OAUTH_CLIENT_ID, client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET, refresh_token: channel.refreshToken, grant_type: "refresh_token" }) });
+    if (!refresh.ok) return json({ error: "Google token refresh failed. Reconnect this channel." }, 401);
+    const token = await refresh.json() as { access_token?: string }; if (!token.access_token) return json({ error: "Google access token missing." }, 401);
+    const response = await fetch("https://www.googleapis.com/youtube/v3/playlists?part=snippet,status,contentDetails&mine=true&maxResults=50", { headers: { authorization: "Bearer " + token.access_token } });
+    const data = await response.json().catch(()=>({})) as { items?: Array<{id?:string;snippet?:{title?:string;description?:string;publishedAt?:string;thumbnails?:{medium?:{url?:string}}};status?:{privacyStatus?:string};contentDetails?:{itemCount?:number}}>; error?:{message?:string} };
+    if (!response.ok) return json({ error: data.error?.message || "Could not load playlists." }, 502);
+    return json({ channelId, playlists: (data.items??[]).map(p=>({id:p.id,title:p.snippet?.title??"Untitled playlist",description:p.snippet?.description??"",publishedAt:p.snippet?.publishedAt??"",privacyStatus:p.status?.privacyStatus??"unknown",itemCount:p.contentDetails?.itemCount??0,thumbnail:p.snippet?.thumbnails?.medium?.url??"",url:"https://www.youtube.com/playlist?list="+p.id})) });
+  }
+
+  if (url.pathname === "/dashboard/api/channel-profile") {
+    if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET" } });
+    if (!await authorized(request, env)) return json({ error: "Unauthorized. Unlock the dashboard first." }, 401);
+    if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) return json({ error: "Google OAuth credentials are not configured." }, 503);
+    const channelId = url.searchParams.get("channelId") ?? await env.OAUTH_KV.get("youtube-default-channel-id") ?? "";
+    if (!/^UC[A-Za-z0-9_-]{20,}$/.test(channelId)) return json({ error: "Select a connected YouTube channel." }, 400);
+    const raw = await env.OAUTH_KV.get(CHANNEL_PREFIX + channelId);
+    if (!raw) return json({ error: "This channel is not connected." }, 401);
+    let channel: StoredYouTubeChannel; try { channel = JSON.parse(raw) as StoredYouTubeChannel; } catch { return json({ error: "Invalid channel record." }, 500); }
+    const refresh = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: env.GOOGLE_OAUTH_CLIENT_ID, client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET, refresh_token: channel.refreshToken, grant_type: "refresh_token" }) });
+    if (!refresh.ok) return json({ error: "Google token refresh failed. Reconnect this channel." }, 401);
+    const token = await refresh.json() as { access_token?: string }; if (!token.access_token) return json({ error: "Google access token missing." }, 401);
+    const response = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,brandingSettings,status,contentDetails&id="+encodeURIComponent(channelId), { headers: { authorization: "Bearer " + token.access_token } });
+    const data = await response.json().catch(()=>({})) as { items?: Array<{id?:string;snippet?:{title?:string;description?:string;customUrl?:string;publishedAt?:string;country?:string;thumbnails?:{high?:{url?:string};medium?:{url?:string}}};statistics?:{viewCount?:string;subscriberCount?:string;videoCount?:string;hiddenSubscriberCount?:boolean};brandingSettings?:{image?:{bannerExternalUrl?:string};channel?:{keywords?:string;defaultLanguage?:string;country?:string}};status?:{privacyStatus?:string;isLinked?:boolean;longUploadsStatus?:string;madeForKids?:boolean}}>; error?:{message?:string} };
+    if (!response.ok) return json({ error: data.error?.message || "Could not load channel profile." }, 502);
+    const c = data.items?.[0]; if (!c) return json({ error: "YouTube returned no channel profile." }, 404);
+    return json({ channelId, title:c.snippet?.title??channel.title, description:c.snippet?.description??"", customUrl:c.snippet?.customUrl??"", publishedAt:c.snippet?.publishedAt??"", country:c.snippet?.country??c.brandingSettings?.channel?.country??"", thumbnail:c.snippet?.thumbnails?.high?.url??c.snippet?.thumbnails?.medium?.url??"", banner:c.brandingSettings?.image?.bannerExternalUrl??"", views:Number(c.statistics?.viewCount??0),subscribers:c.statistics?.hiddenSubscriberCount?null:Number(c.statistics?.subscriberCount??0),hiddenSubscribers:Boolean(c.statistics?.hiddenSubscriberCount),videoCount:Number(c.statistics?.videoCount??0),privacyStatus:c.status?.privacyStatus??"unknown",longUploadsStatus:c.status?.longUploadsStatus??"unknown",madeForKids:Boolean(c.status?.madeForKids),defaultLanguage:c.brandingSettings?.channel?.defaultLanguage??"" });
+  }
+
   if (url.pathname === "/dashboard/api/comments") {
     if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET" } });
     if (!await authorized(request, env)) return json({ error: "Unauthorized. Unlock the dashboard first." }, 401);

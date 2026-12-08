@@ -373,7 +373,7 @@ function renderCalendar(){const grid=$("calendar-grid");if(!grid)return;grid.rep
     auth.searchParams.set("client_id", env.GOOGLE_OAUTH_CLIENT_ID);
     auth.searchParams.set("redirect_uri", REDIRECT_URI);
     auth.searchParams.set("response_type", "code");
-    auth.searchParams.set("scope", ["https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/youtube.force-ssl", "https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/yt-analytics.readonly"].join(" "));
+    auth.searchParams.set("scope", ["https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/youtube.force-ssl", "https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/yt-analytics.readonly", "https://www.googleapis.com/auth/yt-analytics-monetary.readonly"].join(" "));
     auth.searchParams.set("access_type", "offline");
     auth.searchParams.set("prompt", "consent select_account");
     auth.searchParams.set("include_granted_scopes", "true");

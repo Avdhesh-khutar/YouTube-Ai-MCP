@@ -325,14 +325,23 @@ async function authorize(request: Request, env: Env): Promise<Response> {
 }
 
 
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return difference === 0;
+}
+
 async function automatedPrivateUpload(request: Request, env: Env): Promise<Response> {
   if (!env.DAILY_UPLOAD_TOKEN) {
     return Response.json({ error: "Daily upload endpoint is not configured. Add DAILY_UPLOAD_TOKEN as a Cloudflare Worker secret." }, { status: 503 });
   }
   const supplied = request.headers.get("authorization") ?? "";
-  if (supplied.length !== env.DAILY_UPLOAD_TOKEN.length + 7 || !supplied.startsWith("Bearer ") ||
-      supplied.slice(7) !== env.DAILY_UPLOAD_TOKEN) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const suppliedToken = supplied.startsWith("Bearer ") ? supplied.slice(7).trim() : "";
+  const expectedToken = env.DAILY_UPLOAD_TOKEN.trim();
+  if (!suppliedToken || suppliedToken.length !== expectedToken.length ||
+      !constantTimeEqual(suppliedToken, expectedToken)) {
+    return Response.json({ error: "Upload token rejected. Ensure GitHub YOUTUBE_PRIVATE_UPLOAD_TOKEN exactly matches the Cloudflare DAILY_UPLOAD_TOKEN secret." }, { status: 401 });
   }
   if (request.method !== "POST") {
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { allow: "POST" } });
@@ -370,7 +379,7 @@ async function automatedPrivateUpload(request: Request, env: Env): Promise<Respo
   const tags = String(form.get("tags") ?? "YouTubeGrowth,CreatorTips").split(",").map((tag) => tag.trim()).filter(Boolean).slice(0, 15);
   const accessToken = await getGoogleAccessToken(env, channelId || undefined);
   if (!accessToken) {
-    return Response.json({ error: channelId ? "Default/selected YouTube channel is not connected or its token refresh failed. Reconnect it and set the default in /dashboard." : "YouTube channel is not connected or Google token refresh failed. Reconnect at /dashboard." }, { status: 401 });
+    return Response.json({ error: "Google channel authorization unavailable. Reconnect the intended YouTube channel in /dashboard, then set it as the default upload channel." }, { status: 401 });
   }
   const metadata = {
     snippet: { title, description, tags, categoryId: "27" },

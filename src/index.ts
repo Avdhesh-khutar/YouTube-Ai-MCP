@@ -53,6 +53,7 @@ function page(title: string, body: string, status = 200): Response {
 const GOOGLE_REDIRECT_URI = "https://youtube-ai-mcp.mkkhutar2.workers.dev/google/callback";
 const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/yt-analytics.readonly",
+  "https://www.googleapis.com/auth/yt-analytics-monetary.readonly",
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/youtube.force-ssl",
   "https://www.googleapis.com/auth/youtube.upload",

@@ -117,8 +117,10 @@ def main() -> None:
             filters.append(f"[{i}:a]apad=pad_dur={duration},atrim=0:{duration}[a{i}]")
         joined = "".join(f"[a{i}]" for i in range(len(audio_files)))
         filters.append(f"{joined}concat=n={len(audio_files)}:v=0:a=1[aout]")
-        run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters),
-             "-i", str(silent_video), "-map", "1:v", "-map", "[aout]", "-c:v", "copy",
+        video_input_index = len(audio_files)
+        run(["ffmpeg", "-y", *inputs, "-i", str(silent_video),
+             "-filter_complex", ";".join(filters),
+             "-map", f"{video_input_index}:v", "-map", "[aout]", "-c:v", "copy",
              "-c:a", "aac", "-shortest", str(final_video)])
     else:
         shutil.copy2(silent_video, final_video)

@@ -83,9 +83,10 @@ export function isSafePublicHttpsVideoUrl(value: string): boolean {
   const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") ||
       hostname.endsWith(".local") || hostname.endsWith(".internal")) return false;
-  if (hostname === "::1" || hostname === "::" || hostname.startsWith("fe80:") ||
-      hostname.startsWith("fc") || hostname.startsWith("fd") ||
-      hostname.startsWith("::ffff:")) return false;
+  if (hostname.includes(":") &&
+      (hostname === "::1" || hostname === "::" || hostname.startsWith("fe80:") ||
+       hostname.startsWith("fc") || hostname.startsWith("fd") ||
+       hostname.startsWith("::ffff:"))) return false;
   if (/^\d+(?:\.\d+){0,3}$/.test(hostname) ||
       /^0x[0-9a-f]+$/i.test(hostname)) return false;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) {

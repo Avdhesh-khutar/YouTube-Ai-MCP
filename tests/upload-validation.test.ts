@@ -76,8 +76,12 @@ test("rejects local, private, numeric and credential-bearing video URLs", () => 
     "https://10.0.0.8/video.mp4",
     "https://192.168.1.2/video.mp4",
     "https://169.254.169.254/latest/meta-data",
+    "https://100.64.0.1/video.mp4",
+    "https://198.18.0.1/video.mp4",
+    "https://224.0.0.1/video.mp4",
     "https://2130706433/video.mp4",
     "https://user:pass@example.com/video.mp4",
   ]) assert.equal(isSafePublicHttpsVideoUrl(url), false, url);
   assert.equal(isSafePublicHttpsVideoUrl("https://cdn.example.com/video.mp4"), true);
+  assert.equal(isSafePublicHttpsVideoUrl("https://fcfashion.example/video.mp4"), true);
 });

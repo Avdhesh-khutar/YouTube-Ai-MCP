@@ -92,10 +92,13 @@ export function isSafePublicHttpsVideoUrl(value: string): boolean {
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) {
     const octets = hostname.split(".").map(Number);
     if (octets.some(n => n > 255) || octets[0] === 10 ||
-        octets[0] === 127 || octets[0] === 0 ||
+        octets[0] === 127 || octets[0] === 0 || octets[0] >= 224 ||
+        (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) ||
         (octets[0] === 169 && octets[1] === 254) ||
         (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
-        (octets[0] === 192 && octets[1] === 168)) return false;
+        (octets[0] === 192 && (octets[1] === 0 || octets[1] === 2 || octets[1] === 168)) ||
+        (octets[0] === 198 && (octets[1] === 18 || octets[1] === 19 || octets[1] === 51)) ||
+        (octets[0] === 203 && octets[1] === 0 && octets[2] === 113)) return false;
   }
   return true;
 }

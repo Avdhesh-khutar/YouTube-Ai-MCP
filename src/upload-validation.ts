@@ -3,9 +3,9 @@ export const MAX_VIDEO_BYTES = 47 * 1024 * 1024;
 export const MAX_REMOTE_VIDEO_BYTES = 50 * 1024 * 1024;
 
 export function isMultipartFormData(contentType: string | null): boolean {
-  if (!contentType || !/^multipart\\/form-data(?:\\s*;|$)/i.test(contentType)) return false;
+  if (!contentType || !/^multipart\/form-data(?:\s*;|$)/i.test(contentType)) return false;
   return contentType.split(";").slice(1).some((parameter) =>
-    /^\\s*boundary\\s*=\\s*(?:"[^"]+"|[^;\\s]+)\\s*$/i.test(parameter)
+    /^\s*boundary\s*=\s*(?:"[^"]+"|[^;\s]+)\s*$/i.test(parameter)
   );
 }
 

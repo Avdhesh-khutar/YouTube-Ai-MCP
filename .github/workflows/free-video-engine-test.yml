@@ -1,6 +1,12 @@
 name: Free Video Engine Test
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/free_video_engine.py'
+      - 'examples/video-script.sample.json'
+      - '.github/workflows/free-video-engine-test.yml'
   workflow_dispatch:
     inputs:
       use_voice:

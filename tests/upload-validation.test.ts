@@ -12,6 +12,7 @@ import {
 test("accepts multipart form data only when a boundary is present", () => {
   assert.equal(isMultipartFormData("multipart/form-data; boundary=abc123"), true);
   assert.equal(isMultipartFormData('multipart/form-data; boundary="abc-123"'), true);
+  assert.equal(isMultipartFormData("multipart/form-data; charset=utf-8; boundary=abc123"), true);
   assert.equal(isMultipartFormData("application/json"), false);
   assert.equal(isMultipartFormData("multipart/form-data"), false);
   assert.equal(isMultipartFormData(null), false);

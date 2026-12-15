@@ -432,7 +432,7 @@ async function automatedPrivateUpload(request: Request, env: Env): Promise<Respo
     return Response.json({ error: `YouTube upload initialization failed (HTTP ${init.status}). ${detail}` }, { status: 502 });
   }
   const uploadUrl = init.headers.get("location");
-  if (!isGoogleResumableUploadUrl(uploadUrl)) {
+  if (!uploadUrl || !isGoogleResumableUploadUrl(uploadUrl)) {
     return Response.json({ error: "YouTube did not return a valid Google resumable upload URL." }, { status: 502 });
   }
   const uploaded = await safeFetch(uploadUrl, {

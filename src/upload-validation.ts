@@ -3,7 +3,10 @@ export const MAX_VIDEO_BYTES = 47 * 1024 * 1024;
 export const MAX_REMOTE_VIDEO_BYTES = 50 * 1024 * 1024;
 
 export function isMultipartFormData(contentType: string | null): boolean {
-  return Boolean(contentType && /^multipart\/form-data\s*;\s*boundary=(?:"[^"]+"|[^;\s]+)(?:\s*;.*)?$/i.test(contentType));
+  if (!contentType || !/^multipart\\/form-data(?:\\s*;|$)/i.test(contentType)) return false;
+  return contentType.split(";").slice(1).some((parameter) =>
+    /^\\s*boundary\\s*=\\s*(?:"[^"]+"|[^;\\s]+)\\s*$/i.test(parameter)
+  );
 }
 
 export function declaredLengthIsSafe(value: string | null, maxBytes: number): boolean {

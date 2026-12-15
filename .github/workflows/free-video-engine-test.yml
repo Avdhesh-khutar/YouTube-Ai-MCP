@@ -2,18 +2,20 @@ name: Free Video Engine Test
 
 on:
   push:
+    branches: [main, "fix/**"]
+    paths:
+      - 'scripts/free_video_engine.py'
+      - 'examples/video-script.sample.json'
+      - 'tests/test_free_video_engine.py'
+      - '.github/workflows/free-video-engine-test.yml'
+  pull_request:
     branches: [main]
     paths:
       - 'scripts/free_video_engine.py'
       - 'examples/video-script.sample.json'
+      - 'tests/test_free_video_engine.py'
       - '.github/workflows/free-video-engine-test.yml'
   workflow_dispatch:
-    inputs:
-      use_voice:
-        description: "Use eSpeak NG Hindi voice when available"
-        required: false
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -23,21 +25,53 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Install free rendering tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core
+          sudo apt-get install -y ffmpeg espeak-ng fonts-noto-core fonts-dejavu-core
           python -m pip install --upgrade pip
           pip install Pillow
-      - name: Render sample video
+      - name: Run renderer unit tests
+        run: python -m unittest discover -s tests -p 'test_free_video_engine.py' -v
+      - name: Confirm Hindi speech engine
         run: |
-          ARGS=""
-          if [ "${{ inputs.use_voice }}" = "true" ]; then ARGS="--voice"; fi
-          python scripts/free_video_engine.py --input examples/video-script.sample.json --output video-output $ARGS
+          command -v espeak-ng
+          espeak-ng --voices=hi | grep -qiE '(^|[[:space:]])hi([[:space:]]|$)'
+      - name: Render sample with required Hindi narration
+        run: |
+          python scripts/free_video_engine.py \
+            --input examples/video-script.sample.json \
+            --output video-output \
+            --seconds-per-scene 8 \
+            --voice
+      - name: Verify final MP4, audio, captions and metadata
+        run: |
+          test -s video-output/video.mp4
+          test -s video-output/captions.srt
+          test -s video-output/thumbnail.png
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          meta = json.loads(Path("video-output/metadata.json").read_text(encoding="utf-8"))
+          probe = json.loads(subprocess.check_output([
+              "ffprobe", "-v", "error", "-show_entries",
+              "stream=codec_type,width,height", "-of", "json",
+              "video-output/video.mp4"
+          ], text=True))
+          kinds = [s.get("codec_type") for s in probe.get("streams", [])]
+          assert "video" in kinds, "MP4 has no video stream"
+          assert "audio" in kinds, "MP4 has no Hindi narration audio stream"
+          assert meta.get("voice") is True, "metadata does not confirm narration"
+          assert meta.get("resolution") == "1280x720", "unexpected video resolution"
+          assert meta.get("scenes", 0) > 0, "no scenes rendered"
+          print("Verified narrated MP4:", meta)
+          PY
       - name: Upload rendered preview
         uses: actions/upload-artifact@v4
         with:

@@ -511,7 +511,7 @@ function createServer(env: Env): McpServer {
       }),
     },
     async ({ title, script, secondsPerScene }) => {
-      const paragraphs = script.split(/\\n\\s*\\n|(?<=[.!?।])\\s+(?=[^\\s])/u)
+      const paragraphs = script.split(/\n\s*\n|(?<=[.!?।])\s+(?=[^\s])/u)
         .map((part) => part.trim()).filter(Boolean);
       const chunks: string[] = [];
       let current = "";
@@ -524,7 +524,7 @@ function createServer(env: Env): McpServer {
       }
       if (current) chunks.push(current);
       const scenes = chunks.slice(0, 40).map((text, index) => {
-        const firstSentence = text.split(/(?<=[.!?।])\\s/u)[0] ?? text;
+        const firstSentence = text.split(/(?<=[.!?।])\s/u)[0] ?? text;
         const sceneTitle = firstSentence.length > 64 ? firstSentence.slice(0, 61) + "..." : firstSentence;
         return { title: sceneTitle, text };
       });

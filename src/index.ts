@@ -7,6 +7,17 @@ import OAuthProvider, {
 } from "@cloudflare/workers-oauth-provider";
 import { z } from "zod/v4";
 import { isValidDateOnly } from "./date-validation";
+import {
+  declaredLengthIsSafe,
+  hasSupportedVideoSignature,
+  isGoogleResumableUploadUrl,
+  isMultipartFormData,
+  isSafePublicHttpsVideoUrl,
+  MAX_AUTOMATED_REQUEST_BYTES,
+  MAX_VIDEO_BYTES,
+  MAX_REMOTE_VIDEO_BYTES,
+  readStreamWithLimit,
+} from "./upload-validation";
 import { completeDashboardGoogleOAuth, getChannelRefreshToken, handleDashboard } from "./channels";
 
 interface Env {
@@ -348,15 +359,25 @@ async function automatedPrivateUpload(request: Request, env: Env): Promise<Respo
   if (request.method !== "POST") {
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { allow: "POST" } });
   }
-  const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > 48 * 1024 * 1024) {
-    return Response.json({ error: "Video package exceeds the 48 MB upload limit." }, { status: 413 });
+  if (!isMultipartFormData(request.headers.get("content-type"))) {
+    return Response.json({ error: "Expected multipart/form-data with a valid boundary." }, { status: 400 });
+  }
+  if (!declaredLengthIsSafe(request.headers.get("content-length"), MAX_AUTOMATED_REQUEST_BYTES)) {
+    return Response.json({ error: "Video package exceeds the 48 MB upload limit or has an invalid Content-Length." }, { status: 413 });
   }
   let form: FormData;
   try {
-    form = await request.formData();
-  } catch {
-    return Response.json({ error: "Expected multipart form data with a video file." }, { status: 400 });
+    // Enforce the limit while streaming. Content-Length is optional and cannot
+    // be trusted as the only defence against chunked/unknown-length requests.
+    const boundedBody = await readStreamWithLimit(request.body, MAX_AUTOMATED_REQUEST_BYTES);
+    const headers = new Headers(request.headers);
+    headers.delete("content-length");
+    form = await new Request(request.url, { method: "POST", headers, body: boundedBody }).formData();
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return Response.json({ error: "Video package exceeds the 48 MB upload limit." }, { status: 413 });
+    }
+    return Response.json({ error: "Could not parse multipart form data. Include a video file and a valid boundary." }, { status: 400 });
   }
   const videoValue = form.get("video") as unknown;
   if (!videoValue || typeof videoValue !== "object") {
@@ -364,10 +385,17 @@ async function automatedPrivateUpload(request: Request, env: Env): Promise<Respo
   }
   const video = videoValue as File;
   if (typeof video.arrayBuffer !== "function" || video.size < 1 ||
-      video.size > 47 * 1024 * 1024 || !video.type.startsWith("video/")) {
-    return Response.json({ error: "Provide a video file no larger than 47 MB." }, { status: 400 });
+      video.size > MAX_VIDEO_BYTES || !["video/mp4", "video/quicktime", "video/x-m4v", "video/webm"].includes(video.type.toLowerCase())) {
+    return Response.json({ error: "Provide a supported MP4, QuickTime or WebM video no larger than 47 MB." }, { status: 400 });
+  }
+  const videoBytes = new Uint8Array(await video.arrayBuffer());
+  if (!hasSupportedVideoSignature(video.type, videoBytes)) {
+    return Response.json({ error: "The video file signature does not match its declared media type." }, { status: 415 });
   }
   let channelId = String(form.get("channelId") ?? "").trim();
+  if (channelId && !/^UC[A-Za-z0-9_-]{20,}$/.test(channelId)) {
+    return Response.json({ error: "channelId is not a valid YouTube channel ID." }, { status: 400 });
+  }
   if (!channelId) {
     channelId = (await env.OAUTH_KV.get("youtube-default-channel-id")) ?? "";
     if (!channelId) {
@@ -377,7 +405,8 @@ async function automatedPrivateUpload(request: Request, env: Env): Promise<Respo
     }
   }
   const title = String(form.get("title") ?? "Daily YouTube explainer").trim().slice(0, 100);
-  const description = String(form.get("description") ?? "Automatically generated draft. Please review in YouTube Studio.").slice(0, 5000);
+  if (!title) return Response.json({ error: "A non-empty video title is required." }, { status: 400 });
+  const description = String(form.get("description") ?? "Automatically generated draft. Please review in YouTube Studio.").trim().slice(0, 5000);
   const tags = String(form.get("tags") ?? "YouTubeGrowth,CreatorTips").split(",").map((tag) => tag.trim()).filter(Boolean).slice(0, 15);
   const accessToken = await getGoogleAccessToken(env, channelId || undefined);
   if (!accessToken) {
@@ -393,7 +422,7 @@ async function automatedPrivateUpload(request: Request, env: Env): Promise<Respo
       authorization: `Bearer ${accessToken}`,
       "content-type": "application/json; charset=UTF-8",
       "x-upload-content-type": video.type || "video/mp4",
-      "x-upload-content-length": String(video.size),
+      "x-upload-content-length": String(videoBytes.byteLength),
     },
     body: JSON.stringify(metadata),
   });
@@ -403,19 +432,26 @@ async function automatedPrivateUpload(request: Request, env: Env): Promise<Respo
     return Response.json({ error: `YouTube upload initialization failed (HTTP ${init.status}). ${detail}` }, { status: 502 });
   }
   const uploadUrl = init.headers.get("location");
-  if (!uploadUrl || !uploadUrl.startsWith("https://")) {
-    return Response.json({ error: "YouTube did not return a valid resumable upload URL." }, { status: 502 });
+  if (!uploadUrl || !isGoogleResumableUploadUrl(uploadUrl)) {
+    return Response.json({ error: "YouTube did not return a valid Google resumable upload URL." }, { status: 502 });
   }
-  const bytes = await video.arrayBuffer();
   const uploaded = await safeFetch(uploadUrl, {
     method: "PUT",
-    headers: { authorization: `Bearer ${accessToken}`, "content-type": video.type || "video/mp4", "content-length": String(bytes.byteLength) },
-    body: bytes,
+    headers: { authorization: `Bearer ${accessToken}`, "content-type": video.type, "content-length": String(videoBytes.byteLength) },
+    body: videoBytes,
   });
   if (!uploaded) return Response.json({ error: "Upload connection failed. Check YouTube Studio before retrying to avoid duplicates." }, { status: 502 });
   const data = await safeJson<{ id?: string; snippet?: { title?: string }; status?: { privacyStatus?: string } }>(uploaded);
   if (!uploaded.ok || !data?.id) {
     return Response.json({ error: `YouTube upload failed (HTTP ${uploaded.status}).`, detail: data }, { status: 502 });
+  }
+  if (data.status?.privacyStatus !== "private") {
+    return Response.json({
+      uploaded: true,
+      videoId: data.id,
+      privacyStatus: data.status?.privacyStatus ?? "unconfirmed",
+      error: "YouTube accepted the upload but did not confirm PRIVATE privacy. Review this video in YouTube Studio before any further action.",
+    }, { status: 502, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   }
   let thumbnailUploaded = false;
   const thumbnailValue = form.get("thumbnail") as unknown;
@@ -446,7 +482,7 @@ async function automatedPrivateUpload(request: Request, env: Env): Promise<Respo
     uploaded: true,
     videoId: data.id,
     title: data.snippet?.title ?? title,
-    privacyStatus: data.status?.privacyStatus ?? "private",
+    privacyStatus: data.status.privacyStatus,
     thumbnailUploaded,
     url: `https://www.youtube.com/watch?v=${data.id}`,
     nextStep: "Review in YouTube Studio. This endpoint always uploads as PRIVATE.",
@@ -732,18 +768,10 @@ function createServer(env: Env): McpServer {
       }),
     },
     async ({ channelId, videoUrl, title, description, tags, categoryId }) => {
-      let source: URL;
-      try {
-        source = new URL(videoUrl);
-      } catch {
-        return { content: [{ type: "text", text: "videoUrl must be a valid direct HTTPS URL." }], isError: true };
+      if (!isSafePublicHttpsVideoUrl(videoUrl)) {
+        return { content: [{ type: "text", text: "For safety, videoUrl must use a public HTTPS hostname without embedded credentials or a local/private IP address." }], isError: true };
       }
-      if (source.protocol !== "https:" || source.username || source.password ||
-          source.hostname === "localhost" || source.hostname.endsWith(".localhost") ||
-          source.hostname === "127.0.0.1" || source.hostname === "::1" ||
-          /^\\d{1,3}(\\.\\d{1,3}){3}$/.test(source.hostname)) {
-        return { content: [{ type: "text", text: "For safety, videoUrl must use a public HTTPS hostname without embedded credentials or an IP address." }], isError: true };
-      }
+      const source = new URL(videoUrl);
       const accessToken = await getGoogleAccessToken(env, channelId);
       if (!accessToken) {
         return { content: [{ type: "text", text: channelId ? "Selected YouTube channel is not connected. Open /dashboard and connect it first." : "YouTube channel is not connected. Open /google/connect and authorize the channel owner first." }], isError: true };
@@ -757,22 +785,20 @@ function createServer(env: Env): McpServer {
         return { content: [{ type: "text", text: `Video source returned HTTP ${sourceResponse.status}. Use a direct, publicly accessible video URL.` }], isError: true };
       }
       const sourceType = (sourceResponse.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-      if (!sourceType.startsWith("video/")) {
-        return { content: [{ type: "text", text: `Video source must return a video/* content type; received "${sourceType || "unknown"}".` }], isError: true };
+      if (!["video/mp4", "video/quicktime", "video/x-m4v", "video/webm"].includes(sourceType)) {
+        return { content: [{ type: "text", text: `Video source must return MP4, QuickTime or WebM; received "${sourceType || "unknown"}".` }], isError: true };
       }
-      const declaredLength = Number(sourceResponse.headers.get("content-length") ?? "0");
-      const maxBytes = 50 * 1024 * 1024;
-      if (declaredLength > maxBytes) {
-        return { content: [{ type: "text", text: "Video exceeds the 50 MB upload limit for this Worker tool." }], isError: true };
+      if (!declaredLengthIsSafe(sourceResponse.headers.get("content-length"), MAX_REMOTE_VIDEO_BYTES)) {
+        return { content: [{ type: "text", text: "Video exceeds the 50 MB upload limit or has an invalid Content-Length." }], isError: true };
       }
-      let videoBytes: ArrayBuffer;
+      let videoBytes: Uint8Array;
       try {
-        videoBytes = await sourceResponse.arrayBuffer();
+        videoBytes = await readStreamWithLimit(sourceResponse.body, MAX_REMOTE_VIDEO_BYTES);
       } catch {
-        return { content: [{ type: "text", text: "Could not read the video file from the source URL." }], isError: true };
+        return { content: [{ type: "text", text: "Video source exceeded the 50 MB limit or could not be read." }], isError: true };
       }
-      if (videoBytes.byteLength === 0 || videoBytes.byteLength > maxBytes) {
-        return { content: [{ type: "text", text: "Video file must be non-empty and no larger than 50 MB." }], isError: true };
+      if (videoBytes.byteLength === 0 || !hasSupportedVideoSignature(sourceType, videoBytes)) {
+        return { content: [{ type: "text", text: "Video file is empty or its binary signature does not match the declared media type." }], isError: true };
       }
 
       const metadata = {
@@ -808,8 +834,8 @@ function createServer(env: Env): McpServer {
         return { content: [{ type: "text", text: `YouTube upload initialization failed (HTTP ${initiate.status}). Reconnect Google and grant the youtube.upload permission if needed. ${detail}` }], isError: true };
       }
       const uploadUrl = initiate.headers.get("location");
-      if (!uploadUrl || !uploadUrl.startsWith("https://")) {
-        return { content: [{ type: "text", text: "YouTube did not return a valid resumable upload URL." }], isError: true };
+      if (!uploadUrl || !isGoogleResumableUploadUrl(uploadUrl)) {
+        return { content: [{ type: "text", text: "YouTube did not return a valid Google resumable upload URL." }], isError: true };
       }
       const uploaded = await safeFetch(uploadUrl, {
         method: "PUT",
@@ -828,6 +854,13 @@ function createServer(env: Env): McpServer {
         const detail = uploadedData ? JSON.stringify(uploadedData).slice(0, 500) : "Unreadable response";
         return { content: [{ type: "text", text: `YouTube upload failed (HTTP ${uploaded.status}). ${detail}` }], isError: true };
       }
+      if (uploadedData.status?.privacyStatus !== "private") {
+        return { content: [{ type: "text", text: JSON.stringify({
+          uploaded: true, videoId: uploadedData.id,
+          privacyStatus: uploadedData.status?.privacyStatus ?? "unconfirmed",
+          error: "YouTube accepted the upload but did not confirm PRIVATE privacy. Review it in YouTube Studio.",
+        }, null, 2) }], isError: true };
+      }
       return {
         content: [{
           type: "text",
@@ -835,7 +868,7 @@ function createServer(env: Env): McpServer {
             uploaded: true,
             videoId: uploadedData.id,
             title: uploadedData.snippet?.title ?? title,
-            privacyStatus: uploadedData.status?.privacyStatus ?? "private",
+            privacyStatus: uploadedData.status.privacyStatus,
             url: `https://www.youtube.com/watch?v=${uploadedData.id}`,
             nextStep: "Review the video in YouTube Studio. This tool always uploads as PRIVATE and does not publish automatically.",
           }, null, 2),

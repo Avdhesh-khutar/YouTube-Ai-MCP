@@ -108,11 +108,12 @@ jobs:
           name: daily-video-private-review-${{ github.run_id }}
           path: dist/
           retention-days: 7
-      - name: Upload as PRIVATE to connected YouTube channel
+      - name: Upload as PRIVATE to connected YouTube channel (manual approval only)
         env:
           UPLOAD_TOKEN: ${{ secrets.YOUTUBE_PRIVATE_UPLOAD_TOKEN }}
-        # Upload only when the owner has explicitly configured the private-upload token.
-        if: success() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.confirm_private_upload == true))
+        # Scheduled runs create a review artifact only. A separate manual dispatch
+        # with the explicit confirmation checkbox is required before private upload.
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.confirm_private_upload == true
         run: |
           set -euo pipefail
           if [ -z "${UPLOAD_TOKEN:-}" ]; then

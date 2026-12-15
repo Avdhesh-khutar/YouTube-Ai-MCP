@@ -501,6 +501,53 @@ function createServer(env: Env): McpServer {
   );
 
   server.registerTool(
+    "youtube_video_scene_plan",
+    {
+      description: "Turn a user-provided Hindi/English narration script into a scene-by-scene JSON plan for the free offline video renderer. This does not call paid AI services, render a video, or publish anything.",
+      inputSchema: z.object({
+        title: z.string().min(3).max(100).describe("Video title"),
+        script: z.string().min(80).max(12000).describe("Approved narration script; separate paragraphs are preferred"),
+        secondsPerScene: z.number().int().min(4).max(30).optional().describe("Target seconds per scene, default 8"),
+      }),
+    },
+    async ({ title, script, secondsPerScene }) => {
+      const paragraphs = script.split(/\\n\\s*\\n|(?<=[.!?।])\\s+(?=[^\\s])/u)
+        .map((part) => part.trim()).filter(Boolean);
+      const chunks: string[] = [];
+      let current = "";
+      for (const paragraph of paragraphs) {
+        if (current && (current.length + paragraph.length > 360 || chunks.length >= 39)) {
+          chunks.push(current);
+          current = "";
+        }
+        current = current ? current + " " + paragraph : paragraph;
+      }
+      if (current) chunks.push(current);
+      const scenes = chunks.slice(0, 40).map((text, index) => {
+        const firstSentence = text.split(/(?<=[.!?।])\\s/u)[0] ?? text;
+        const sceneTitle = firstSentence.length > 64 ? firstSentence.slice(0, 61) + "..." : firstSentence;
+        return { title: sceneTitle, text };
+      });
+      const plan = {
+        title,
+        secondsPerScene: secondsPerScene ?? 8,
+        scenes,
+        renderer: "scripts/free_video_engine.py",
+        workflow: ".github/workflows/free-video-engine-test.yml",
+        instructions: [
+          "Save this JSON as video-script.json in the repository examples/ folder.",
+          "Run the Free Video Engine Test workflow from GitHub Actions.",
+          "Download the free-video-engine-preview artifact and review video.mp4, captions.srt and thumbnail.png.",
+          "The current renderer creates animated motion cards, not AI-generated cinematic footage.",
+          "Do not upload until the owner has reviewed and approved the rendered video."
+        ],
+        note: "Scene splitting is deterministic and uses only the supplied script; verify scene breaks and Hindi rendering before use."
+      };
+      return { content: [{ type: "text", text: JSON.stringify(plan, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
     "youtube_training_video_outline",
     {
       description: "Create a training-video outline draft; does not create or publish a video.",

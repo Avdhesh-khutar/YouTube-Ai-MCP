@@ -834,7 +834,7 @@ function createServer(env: Env): McpServer {
         return { content: [{ type: "text", text: `YouTube upload initialization failed (HTTP ${initiate.status}). Reconnect Google and grant the youtube.upload permission if needed. ${detail}` }], isError: true };
       }
       const uploadUrl = initiate.headers.get("location");
-      if (!isGoogleResumableUploadUrl(uploadUrl)) {
+      if (!uploadUrl || !isGoogleResumableUploadUrl(uploadUrl)) {
         return { content: [{ type: "text", text: "YouTube did not return a valid Google resumable upload URL." }], isError: true };
       }
       const uploaded = await safeFetch(uploadUrl, {
